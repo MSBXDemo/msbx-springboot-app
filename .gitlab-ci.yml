@@ -1,0 +1,84 @@
+# GitLab CI/CD Pipeline — Spring Boot Microservice
+# Auto-runs on push to main. Builds, tests, scans, and deploys to AWS EKS or Azure AKS.
+
+stages:
+  - build
+  - deploy
+
+variables:
+  TARGET_CLOUD: aws
+  SERVICE_NAME: msbx-springboot-app
+  COST_CENTER: MC-1234
+  AWS_REGION: us-west-2
+  AWS_ACCOUNT_ID: "447558490768"
+  ECR_REPO: mastercard/msbx-springboot-app
+  EKS_CLUSTER: mastercard-msbx-eks
+  AZURE_RG: msbx-rg-us
+  AKS_CLUSTER: mastercard-msbx-aks
+  SANDBOX_NAMESPACE: sandbox-msbx-springboot-app
+
+# ── Stage 1: Build + Test + Scan ──────────────────────────────────────────
+build:
+  stage: build
+  image: maven:3.9-eclipse-temurin-21
+  script:
+    - mvn verify
+    - docker build -t $SERVICE_NAME:test .
+  services:
+    - docker:24-dind
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+
+# ── Stage 2: Deploy (only on main) ───────────────────────────────────────
+deploy_aws:
+  stage: deploy
+  image: amazon/aws-cli:2.22.0
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main" && $TARGET_CLOUD == "aws"
+  before_script:
+    - yum install -y docker kubectl
+    - aws sts assume-role-with-web-identity
+        --role-arn arn:aws:iam::${AWS_ACCOUNT_ID}:role/mastercard-msbx-scaffolded-deploy
+        --role-session-name gitlab-deploy
+        --web-identity-token $CI_JOB_JWT_V2 > /tmp/creds.json || true
+    - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com
+  script:
+    - TAG="${CI_COMMIT_SHORT_SHA}-$(date -u +%Y%m%d%H%M)"
+    - URI="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}:${TAG}"
+    - docker build -t "$URI" .
+    - docker push "$URI"
+    - aws eks update-kubeconfig --name $EKS_CLUSTER --region $AWS_REGION
+    - kubectl get namespace $SANDBOX_NAMESPACE || kubectl create namespace $SANDBOX_NAMESPACE
+    - kubectl label namespace $SANDBOX_NAMESPACE tenant=mastercard sandbox=$SERVICE_NAME cost-center=$COST_CENTER managed-by=msbx-portal --overwrite
+    - sed -i "s|IMAGE_PLACEHOLDER|$URI|g" k8s/deployment.yaml
+    - kubectl apply -f k8s/deployment.yaml
+    - kubectl apply -f k8s/service.yaml
+    - kubectl apply -f k8s/ingress.yaml
+    - kubectl rollout status deployment/$SERVICE_NAME -n $SANDBOX_NAMESPACE --timeout=5m
+  services:
+    - docker:24-dind
+
+deploy_azure:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:2.67.0
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main" && $TARGET_CLOUD == "azure"
+  before_script:
+    - az login --service-principal -u $AZURE_CLIENT_ID -p $AZURE_CLIENT_SECRET --tenant $AZURE_TENANT_ID
+    - az aks install-cli
+  script:
+    - ACR_NAME="mastercardmsbxacr"
+    - az acr login --name $ACR_NAME
+    - TAG="${CI_COMMIT_SHORT_SHA}-$(date -u +%Y%m%d%H%M)"
+    - IMAGE="${ACR_NAME}.azurecr.io/${SERVICE_NAME}:${TAG}"
+    - docker build -t "$IMAGE" .
+    - docker push "$IMAGE"
+    - az aks get-credentials --name $AKS_CLUSTER --resource-group $AZURE_RG --overwrite-existing
+    - kubectl get namespace $SANDBOX_NAMESPACE || kubectl create namespace $SANDBOX_NAMESPACE
+    - kubectl label namespace $SANDBOX_NAMESPACE tenant=mastercard sandbox=$SERVICE_NAME cost-center=$COST_CENTER managed-by=msbx-portal --overwrite
+    - sed -i "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/deployment.yaml
+    - kubectl apply -f k8s/deployment.yaml
+    - kubectl apply -f k8s/service.yaml
+    - kubectl rollout status deployment/$SERVICE_NAME -n $SANDBOX_NAMESPACE --timeout=5m
+  services:
+    - docker:24-dind

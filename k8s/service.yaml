@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: msbx-springboot-app
+  namespace: sandbox-msbx-springboot-app
+  labels:
+    app: msbx-springboot-app
+    tenant: mastercard
+spec:
+  type: ClusterIP
+  selector:
+    app: msbx-springboot-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

@@ -1,0 +1,13 @@
+apiVersion: v2
+name: msbx-springboot-app
+description: Helm chart for msbx-springboot-app — Mastercard MCMicroservice
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+maintainers:
+  - name: group:default/msbx-engineering
+keywords:
+  - mastercard
+  - microservice
+  - spring-boot
+  - aws

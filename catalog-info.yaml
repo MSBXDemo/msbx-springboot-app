@@ -1,0 +1,25 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: msbx-springboot-app
+  title: Msbx-springboot-app
+  description: msbx-springboot-app
+  annotations:
+    mc/cost-center: "MC-1234"
+    mc/target-cloud: aws
+    mc/budget-cap-usd: "2000"
+    mc/ttl-days: "30"
+    mc/ttl-status: active
+    mc/provisioned-date: "${{ '' | now }}"
+    backstage.io/techdocs-ref: dir:.
+    backstage.io/kubernetes-id: msbx-springboot-app
+    backstage.io/kubernetes-namespace: sandbox-msbx-springboot-app
+    github.com/project-slug: MSBXDemo/msbx-springboot-app
+  tags:
+    - java
+    - spring-boot
+    - aws
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/msbx-engineering
